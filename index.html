@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="theme-color" content="#121213"/>
+<title>Wordle PT PRO</title>
+
+<link rel="manifest" href="manifest.json">
+
+<style>
+:root{
+  --bg:#121213;
+  --tile:#3a3a3c;
+  --border:#565758;
+  --text:#ffffff;
+  --correct:#538d4e;
+  --present:#b59f3b;
+  --absent:#3a3a3c;
+}
+
+.light{
+  --bg:#ffffff;
+  --tile:#d3d6da;
+  --border:#878a8c;
+  --text:#000000;
+}
+
+*{box-sizing:border-box}
+
+body{
+  margin:0;
+  font-family:Segoe UI,Arial;
+  background:var(--bg);
+  color:var(--text);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  transition:.3s;
+}
+
+header{
+  display:flex;
+  justify-content:space-between;
+  width:100%;
+  max-width:500px;
+  padding:15px;
+}
+
+button{cursor:pointer}
+
+#board{
+  display:grid;
+  grid-template-rows:repeat(6,1fr);
+  gap:8px;
+  width:350px;
+  max-width:95vw;
+}
+
+.row{
+  display:grid;
+  grid-template-columns:repeat(5,1fr);
+  gap:8px;
+}
+
+.tile{
+  aspect-ratio:1;
+  border:2px solid var(--border);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:2rem;
+  font-weight:bold;
+  text-transform:uppercase;
+  transition:.6s;
+}
+
+.correct{background:var(--correct)!important;color:#fff;border:none}
+.present{background:var(--present)!important;color:#fff;border:none}
+.absent{background:var(--tile)!important;color:#fff;border:none}
+
+#keyboard{margin-top:20px;width:600px;max-width:95vw}
+.key-row{display:flex;justify-content:center;margin-bottom:8px}
+.key{
+  margin:3px;
+  padding:12px;
+  min-width:40px;
+  border:none;
+  border-radius:4px;
+  font-weight:bold;
+  background:#818384;
+  color:white;
+}
+
+.key.wide{min-width:70px}
+
+#modal{
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,.85);
+  display:none;
+  justify-content:center;
+  align-items:center;
+}
+
+.modal-content{
+  background:#1e1e1f;
+  padding:25px;
+  border-radius:8px;
+  text-align:center;
+  width:300px;
+}
+
+.light .modal-content{background:white;color:black}
+
+.stat{font-size:14px;margin:5px 0}
+
+#countdown{margin-top:10px;font-size:14px;opacity:.8}
+</style>
+</head>
+<body>
+
+<header>
+  <button onclick="toggleTema()">🌗</button>
+  <h2>WORDLE PT</h2>
+  <button onclick="toggleHard()">🔥</button>
+</header>
+
+<div id="board"></div>
+<div id="keyboard"></div>
+
+<div id="modal">
+  <div class="modal-content">
+    <h3 id="resultado"></h3>
+    <div id="stats"></div>
+    <button onclick="share()">Compartilhar</button>
+    <div id="countdown"></div>
+  </div>
+</div>
+
+<script>
+// ---------------- CONFIG ----------------
+const palavras = [
+"amigo","casas","tempo","livro","porta","nuvem","pedra","vento","canto","forca",
+"terra","sonho","campo","poder","valor","dente","lugar","peixe","festa","porco",
+"praia","mundo","plano","verde","cinza","preto","bravo","claro","trigo","fruta"
+];
+
+const hoje = new Date();
+const seed = hoje.getFullYear()*1000 + hoje.getMonth()*100 + hoje.getDate();
+const palavraSecreta = palavras[seed % palavras.length];
+
+// -------------- ESTADO --------------
+let tentativa=0,coluna=0,jogoAtivo=true;
+let hardMode=localStorage.getItem("hard")==="true";
+let tema=localStorage.getItem("tema")==="light";
+if(tema) document.body.classList.add("light");
+
+// -------------- TABULEIRO --------------
+const board=document.getElementById("board");
+for(let i=0;i<6;i++){
+  const r=document.createElement("div");
+  r.className="row";
+  for(let j=0;j<5;j++){
+    const t=document.createElement("div");
+    t.className="tile";
+    r.appendChild(t);
+  }
+  board.appendChild(r);
+}
+
+// -------------- TECLADO --------------
+const keyboard=document.getElementById("keyboard");
+["QWERTYUIOP","ASDFGHJKL","ZXCVBNM"].forEach((linha,i)=>{
+  const row=document.createElement("div");
+  row.className="key-row";
+  if(i===2) row.appendChild(key("ENTER","wide"));
+  linha.split("").forEach(l=>row.appendChild(key(l)));
+  if(i===2) row.appendChild(key("⌫","wide"));
+  keyboard.appendChild(row);
+});
+
+function key(l,c=""){
+  const b=document.createElement("button");
+  b.textContent=l;
+  b.className="key "+c;
+  b.onclick=()=>input(l);
+  return b;
+}
+
+document.addEventListener("keydown",e=>{
+  if(e.key==="Enter") input("ENTER");
+  else if(e.key==="Backspace") input("⌫");
+  else if(/^[a-zA-Z]$/.test(e.key)) input(e.key.toUpperCase());
+});
+
+function input(tecla){
+  if(!jogoAtivo)return;
+  const tiles=board.children[tentativa].children;
+
+  if(tecla==="ENTER"){ if(coluna===5) checar(); return; }
+  if(tecla==="⌫"){ if(coluna>0) tiles[--coluna].textContent=""; return; }
+  if(coluna<5) tiles[coluna++].textContent=tecla;
+}
+
+// -------------- CHECAR --------------
+function checar(){
+  const tiles=board.children[tentativa].children;
+  let palavra="";
+  for(let i=0;i<5;i++) palavra+=tiles[i].textContent.toLowerCase();
+
+  if(!palavras.includes(palavra)) return alert("Palavra inválida!");
+
+  let secret=[...palavraSecreta];
+  let res=Array(5).fill("absent");
+
+  for(let i=0;i<5;i++){
+    if(palavra[i]===secret[i]){
+      res[i]="correct";
+      secret[i]=null;
+    }
+  }
+  for(let i=0;i<5;i++){
+    if(res[i]==="correct")continue;
+    const idx=secret.indexOf(palavra[i]);
+    if(idx>-1){res[i]="present";secret[idx]=null;}
+  }
+
+  for(let i=0;i<5;i++){
+    tiles[i].classList.add(res[i]);
+    colorKey(palavra[i],res[i]);
+  }
+
+  if(palavra===palavraSecreta){
+    salvarStats(true);
+    fim("🎉 Você venceu!");
+    return;
+  }
+
+  tentativa++; coluna=0;
+  if(tentativa===6){
+    salvarStats(false);
+    fim("❌ Palavra: "+palavraSecreta.toUpperCase());
+  }
+}
+
+// -------------- TECLAS COLORIDAS --------------
+function colorKey(l,status){
+  document.querySelectorAll(".key").forEach(b=>{
+    if(b.textContent===l) b.classList.add(status);
+  });
+}
+
+// -------------- STATS --------------
+function salvarStats(win){
+  let stats=JSON.parse(localStorage.getItem("stats")||`{"jogos":0,"vitorias":0}`);
+  stats.jogos++;
+  if(win) stats.vitorias++;
+  localStorage.setItem("stats",JSON.stringify(stats));
+}
+
+function mostrarStats(){
+  let s=JSON.parse(localStorage.getItem("stats")||`{"jogos":0,"vitorias":0}`);
+  document.getElementById("stats").innerHTML=`
+  <div class="stat">Jogos: ${s.jogos}</div>
+  <div class="stat">Vitórias: ${s.vitorias}</div>
+  <div class="stat">Taxa: ${s.jogos?Math.round(s.vitorias/s.jogos*100):0}%</div>`;
+}
+
+// -------------- FIM --------------
+function fim(msg){
+  jogoAtivo=false;
+  document.getElementById("resultado").textContent=msg;
+  mostrarStats();
+  document.getElementById("modal").style.display="flex";
+  countdown();
+}
+
+// -------------- SHARE --------------
+function share(){
+  let texto=`Wordle PT ${tentativa}/6\n`;
+  for(let r=0;r<tentativa;r++){
+    const tiles=board.children[r].children;
+    for(let t of tiles){
+      if(t.classList.contains("correct")) texto+="🟩";
+      else if(t.classList.contains("present")) texto+="🟨";
+      else texto+="⬛";
+    }
+    texto+="\n";
+  }
+  navigator.clipboard.writeText(texto);
+  alert("Copiado!");
+}
+
+// -------------- CONTADOR --------------
+function countdown(){
+  const el=document.getElementById("countdown");
+  setInterval(()=>{
+    const now=new Date();
+    const amanhã=new Date();
+    amanhã.setHours(24,0,0,0);
+    const diff=amanhã-now;
+    const h=Math.floor(diff/3600000);
+    const m=Math.floor(diff%3600000/60000);
+    const s=Math.floor(diff%60000/1000);
+    el.textContent=`Próxima palavra em ${h}h ${m}m ${s}s`;
+  },1000);
+}
+
+// -------------- TEMA & HARD --------------
+function toggleTema(){
+  document.body.classList.toggle("light");
+  localStorage.setItem("tema",document.body.classList.contains("light")?"light":"dark");
+}
+
+function toggleHard(){
+  hardMode=!hardMode;
+  localStorage.setItem("hard",hardMode);
+  alert("Modo difícil: "+(hardMode?"ON":"OFF"));
+}
+
+// -------------- PWA --------------
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("sw.js");
+}
+</script>
+
+</body>
+</html>
